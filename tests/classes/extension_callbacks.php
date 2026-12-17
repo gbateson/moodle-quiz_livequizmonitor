@@ -27,6 +27,7 @@ namespace quiz_livequizmonitor\tests;
 use core\output\pix_icon;
 use moodle_url;
 use quiz_livequizmonitor\hook\before_monitor_page_render;
+use quiz_livequizmonitor\hook\declare_columns;
 use quiz_livequizmonitor\hook\declare_filters;
 use quiz_livequizmonitor\hook\extend_rows;
 
@@ -37,7 +38,7 @@ use quiz_livequizmonitor\hook\extend_rows;
  * so the callbacks know which configuration to use.
  *
  * Config per component:
- * - columns: list of [component, column, label, defaulthidden]
+ * - columns: list of [component, column, label, defaulthidden] (declare_columns)
  * - values: list of [component, column, userid, value, sortvalue, ishtml]
  * - highlights: list of [userid, severity]
  * - actions: list of [userid, label, url path, withicon, newtab]
@@ -53,7 +54,7 @@ class extension_callbacks {
     /** @var array[] Behaviour per component. */
     public static $config = [];
 
-    /** @var array[] Recorded calls per hook class: list of ['component', 'userids'] (declare_filters: ['component', 'quizid']). */
+    /** @var array[] Recorded calls per hook class: list of ['component', 'userids'] (declare_*: ['component', 'quizid']). */
     public static $calls = [];
 
     /** @var callable|null Callback run by the page hook. */
@@ -66,6 +67,21 @@ class extension_callbacks {
         self::$config = [];
         self::$calls = [];
         self::$pagecallback = null;
+    }
+
+    /**
+     * Declaration callback: declare the configured columns.
+     *
+     * @param declare_columns $hook Hook.
+     */
+    public static function declare_columns(declare_columns $hook): void {
+        self::$calls[declare_columns::class][] = [
+            'component' => static::COMPONENT,
+            'quizid' => (int) ($hook->get_quiz()->id ?? 0),
+        ];
+        foreach (self::$config[static::COMPONENT]['columns'] ?? [] as [$component, $column, $label, $defaulthidden]) {
+            $hook->add_column($component, $column, $label, $defaulthidden);
+        }
     }
 
     /**
@@ -89,7 +105,7 @@ class extension_callbacks {
     }
 
     /**
-     * Row callback: add the configured columns, values, highlights, actions and filter matches.
+     * Row callback: add the configured values, highlights, actions and filter matches.
      *
      * @param extend_rows $hook Hook.
      */
@@ -100,9 +116,6 @@ class extension_callbacks {
         ];
         $config = self::$config[static::COMPONENT] ?? [];
 
-        foreach ($config['columns'] ?? [] as [$component, $column, $label, $defaulthidden]) {
-            $hook->add_column($component, $column, $label, $defaulthidden);
-        }
         foreach ($config['values'] ?? [] as [$component, $column, $userid, $value, $sortvalue, $ishtml]) {
             if ($ishtml) {
                 $hook->set_html_value($component, $column, $userid, $value, $sortvalue);
