@@ -34,6 +34,7 @@ use quiz_livequizmonitor\tests\extension_callbacks_second;
  * Tests for the hook dispatch and the extension data in the monitor state.
  *
  * @covers \quiz_livequizmonitor\hook\extend_rows
+ * @covers \quiz_livequizmonitor\hook\declare_columns
  * @covers \quiz_livequizmonitor\hook\declare_filters
  * @covers \quiz_livequizmonitor\local\manager\monitor_manager
  */
@@ -62,6 +63,8 @@ final class extend_rows_test extends advanced_testcase {
     protected function setUp(): void {
         parent::setUp();
         $this->resetAfterTest();
+        // Installing or upgrading a plugin that declares columns saves the setting; start as if it was never saved.
+        unset_config(\quiz_livequizmonitor\local\column_helper::SETTING_PLUGINCOLUMNS, 'quiz_livequizmonitor');
         extension_callbacks::reset();
         $this->use_hook_files([
             self::FIRST => __DIR__ . '/../fixtures/extension_hooks.php',
@@ -308,9 +311,9 @@ final class extend_rows_test extends advanced_testcase {
     }
 
     /**
-     * Columns are kept in registration order; a column without a label shows its name, with debugging.
+     * Columns are kept in declaration order; a column without a label shows its name, with debugging.
      */
-    public function test_column_registration(): void {
+    public function test_column_declaration(): void {
         $this->create_quiz_with_students();
         extension_callbacks::$config[self::FIRST] = [
             'columns' => [
@@ -335,24 +338,61 @@ final class extend_rows_test extends advanced_testcase {
     }
 
     /**
-     * A column without a label is shown with its name, and its values are kept.
+     * The declaration hook runs once per state build and callback, with the quiz.
      */
-    public function test_column_without_label_shows_name(): void {
+    public function test_columns_declared_once_per_state(): void {
+        $this->create_quiz_with_students();
+
+        $this->get_state();
+
+        $calls = extension_callbacks::$calls[declare_columns::class];
+        $this->assertSame([self::FIRST, self::SECOND], array_column($calls, 'component'));
+        $this->assertSame([(int) $this->quiz->id, (int) $this->quiz->id], array_column($calls, 'quizid'));
+    }
+
+    /**
+     * extend_rows reports the columns that are declared and not switched off, and none without a declaration.
+     */
+    public function test_is_column_enabled(): void {
+        $this->create_quiz_with_students();
+        $this->assertFalse($this->create_hook()->is_column_enabled(self::FIRST, 'room'));
+
+        $columns = new declare_columns($this->course, $this->cm, $this->quiz);
+        $columns->add_column(self::FIRST, 'room', 'Room');
+        $columns->add_column(self::FIRST, 'seat', 'Seat');
+        $hook = new extend_rows($this->course, $this->cm, $this->quiz, 0, [], null, $columns, [self::FIRST . '-seat']);
+
+        $this->assertTrue($hook->is_column_enabled(self::FIRST, 'room'));
+        $this->assertFalse($hook->is_column_enabled(self::FIRST, 'seat'));
+        $this->assertFalse($hook->is_column_enabled(self::FIRST, 'other'));
+        $this->assertFalse($hook->is_column_enabled(self::SECOND, 'room'));
+    }
+
+    /**
+     * A column that the site admin switched off is left out, and its values are ignored silently,
+     * so students can't be found by a value that isn't shown.
+     */
+    public function test_switched_off_column(): void {
         $this->create_quiz_with_students();
         $anna = (int) $this->students[0]->id;
-        $hook = $this->create_hook();
+        extension_callbacks::$config[self::FIRST] = [
+            'columns' => [[self::FIRST, 'room', 'Room', false], [self::FIRST, 'seat', 'Seat', false]],
+            'values' => [
+                [self::FIRST, 'room', $anna, 'Main hall', null, false],
+                [self::FIRST, 'seat', $anna, 'A12', null, false],
+                [self::FIRST, 'seat', $anna, '<b>A12</b>', null, true],
+            ],
+        ];
+        set_config('plugincolumns', self::FIRST . '-room', 'quiz_livequizmonitor');
 
-        $hook->add_column('quiz_livequizmonitor', 'empty', '');
-        $this->assertDebuggingCalled(
-            "Live quiz monitor column 'quiz_livequizmonitor-empty' has no label, its name is shown instead"
-        );
+        $state = $this->get_state();
+        $this->assertDebuggingNotCalled();
 
-        $hook->set_value('quiz_livequizmonitor', 'empty', $anna, 'x');
-        $this->assertSame(
-            [['id' => 'quiz_livequizmonitor-empty', 'label' => 'empty', 'defaulthidden' => false]],
-            $hook->get_columns()
-        );
-        $this->assertSame('x', $hook->get_extension_cells()[$anna]['quiz_livequizmonitor-empty']['display']);
+        $row = $this->rows_by_userid($state)[$anna];
+        $this->assertSame([self::FIRST . '-room'], array_column($state->extensioncolumns, 'id'));
+        $this->assertSame([self::FIRST . '-room'], array_column($row->extensioncells, 'column'));
+        $this->assertStringContainsString('main hall', $row->searchtext);
+        $this->assertStringNotContainsString('a12', $row->searchtext);
     }
 
     /**
@@ -362,37 +402,22 @@ final class extend_rows_test extends advanced_testcase {
      */
     public static function programming_error_provider(): array {
         return [
-            'invalid column name' => [
-                static fn(extend_rows $hook, int $userid) => $hook->add_column('quiz_livequizmonitor', 'R1.01', 'Bad'),
+            'value with an invalid column name' => [
+                static fn(extend_rows $hook, int $userid) => $hook->set_value('quiz_livequizmonitor', 'R1.01', $userid, 'x'),
                 "Invalid name 'R1.01' for a live quiz monitor column, use letters and digits only",
             ],
-            'invalid component' => [
-                static fn(extend_rows $hook, int $userid) => $hook->add_column('Local_Bad', 'fixture', 'Fixture'),
-                "Invalid component 'Local_Bad' for a live quiz monitor column",
-            ],
-            'column name with a trailing newline' => [
-                static fn(extend_rows $hook, int $userid) => $hook->add_column('quiz_livequizmonitor', "fixture\n", 'Fixture'),
-                "Invalid name 'fixture",
-            ],
-            'duplicate column' => [
-                static function (extend_rows $hook, int $userid): void {
-                    $hook->add_column('quiz_livequizmonitor', 'fixture', 'Fixture');
-                    $hook->add_column('quiz_livequizmonitor', 'fixture', 'Duplicate');
-                },
-                "Live quiz monitor column 'quiz_livequizmonitor-fixture' is already registered",
-            ],
-            'text value for unregistered column' => [
+            'text value for undeclared column' => [
                 static fn(extend_rows $hook, int $userid) => $hook->set_value('quiz_livequizmonitor', 'unknown', $userid, 'x'),
-                "Live quiz monitor column 'quiz_livequizmonitor-unknown' is not registered",
+                "Live quiz monitor column 'quiz_livequizmonitor-unknown' is not declared",
             ],
-            'html value for unregistered column' => [
+            'html value for undeclared column' => [
                 static fn(extend_rows $hook, int $userid) => $hook->set_html_value(
                     'quiz_livequizmonitor',
                     'unknown',
                     $userid,
                     'x',
                 ),
-                "Live quiz monitor column 'quiz_livequizmonitor-unknown' is not registered",
+                "Live quiz monitor column 'quiz_livequizmonitor-unknown' is not declared",
             ],
             'unknown severity' => [
                 static fn(extend_rows $hook, int $userid) => $hook->set_highlight($userid, 'critical'),
@@ -453,7 +478,7 @@ final class extend_rows_test extends advanced_testcase {
         ];
 
         $this->expectException(\coding_exception::class);
-        $this->expectExceptionMessage("Live quiz monitor column 'quiz_livequizmonitor-unknown' is not registered");
+        $this->expectExceptionMessage("Live quiz monitor column 'quiz_livequizmonitor-unknown' is not declared");
         $this->get_state();
     }
 
