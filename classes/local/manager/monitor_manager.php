@@ -247,17 +247,20 @@ class monitor_manager {
             // the values and matches, and the declaration is cheap because it gets no student data.
             $columns = new declare_columns($course, $cm, $quiz);
             $hookmanager->dispatch($columns);
+            $declaredcolumns = $columns->get_columns();
             $filters = new declare_filters($course, $cm, $quiz);
             $hookmanager->dispatch($filters);
 
-            // Keep only the columns that the site admin chose to show (all, if the setting was never saved).
+            // Of the columns declared for this quiz, show only those that the site admin ticked in the settings.
+            // If the setting was never saved, $chosencolumns is null and all the declared columns are shown.
             $chosencolumns = column_helper::get_chosen_extension_columns();
             $extensioncolumns = array_values(array_filter(
-                $columns->get_columns(),
+                $declaredcolumns,
                 static fn(array $column): bool => $chosencolumns === null || in_array($column['id'], $chosencolumns, true)
             ));
+            // The other declared columns are switched off: extend_rows ignores their values.
             $disabledcolumns = array_values(array_diff(
-                array_column($columns->get_columns(), 'id'),
+                array_column($declaredcolumns, 'id'),
                 array_column($extensioncolumns, 'id')
             ));
 

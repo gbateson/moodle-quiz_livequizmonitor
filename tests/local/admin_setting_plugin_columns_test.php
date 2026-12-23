@@ -89,13 +89,13 @@ final class admin_setting_plugin_columns_test extends advanced_testcase {
     }
 
     /**
-     * The choices are declared without a quiz, and their labels are escaped.
+     * The choices are declared without a quiz. Their labels include the component and are escaped.
      */
     public function test_choices(): void {
         $this->declare_columns(['room' => 'Room <1>', 'seat' => 'Seat']);
 
         $this->assertSame(
-            [self::ROOM => 'Room &lt;1&gt;', self::SEAT => 'Seat'],
+            [self::ROOM => 'Room &lt;1&gt; (quiz_livequizmonitor)', self::SEAT => 'Seat (quiz_livequizmonitor)'],
             column_helper::get_extension_column_choices()
         );
         $this->assertSame(0, extension_callbacks::$calls[declare_columns::class][0]['quizid']);

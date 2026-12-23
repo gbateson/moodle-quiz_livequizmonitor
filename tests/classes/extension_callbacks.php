@@ -39,6 +39,8 @@ use quiz_livequizmonitor\hook\extend_rows;
  *
  * Config per component:
  * - columns: list of [component, column, label, defaulthidden] (declare_columns)
+ * - columnquizids: column name => ids of the only quizzes that the column is declared for;
+ *   columns that are not listed here are declared for every quiz
  * - values: list of [component, column, userid, value, sortvalue, ishtml]
  * - highlights: list of [userid, severity]
  * - actions: list of [userid, label, url path, withicon, newtab]
@@ -72,14 +74,26 @@ class extension_callbacks {
     /**
      * Declaration callback: declare the configured columns.
      *
+     * Like a real plugin, it declares only the columns that the quiz uses, or all of them
+     * without a quiz (for the site setting).
+     *
      * @param declare_columns $hook Hook.
      */
     public static function declare_columns(declare_columns $hook): void {
-        self::$calls[declare_columns::class][] = [
-            'component' => static::COMPONENT,
-            'quizid' => (int) ($hook->get_quiz()->id ?? 0),
-        ];
-        foreach (self::$config[static::COMPONENT]['columns'] ?? [] as [$component, $column, $label, $defaulthidden]) {
+        // Without a quiz, the quiz id is 0.
+        $quizid = (int) ($hook->get_quiz()->id ?? 0);
+
+        // Record the call, so that tests can check how often the hook ran, and for which quiz.
+        self::$calls[declare_columns::class][] = ['component' => static::COMPONENT, 'quizid' => $quizid];
+
+        // The columns that the test configured for this component, if any.
+        $config = self::$config[static::COMPONENT] ?? [];
+        foreach ($config['columns'] ?? [] as [$component, $column, $label, $defaulthidden]) {
+            // Skip a column that is limited to other quizzes.
+            $onlyquizids = $config['columnquizids'][$column] ?? null;
+            if ($quizid && $onlyquizids !== null && !in_array($quizid, $onlyquizids, true)) {
+                continue;
+            }
             $hook->add_column($component, $column, $label, $defaulthidden);
         }
     }
@@ -117,6 +131,10 @@ class extension_callbacks {
         $config = self::$config[static::COMPONENT] ?? [];
 
         foreach ($config['values'] ?? [] as [$component, $column, $userid, $value, $sortvalue, $ishtml]) {
+            // A plugin that declares a column for some quizzes only must check it before setting values.
+            if (isset($config['columnquizids'][$column]) && !$hook->is_column_enabled($component, $column)) {
+                continue;
+            }
             if ($ishtml) {
                 $hook->set_html_value($component, $column, $userid, $value, $sortvalue);
             } else {

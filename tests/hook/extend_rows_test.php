@@ -25,6 +25,7 @@
 namespace quiz_livequizmonitor\hook;
 
 use advanced_testcase;
+use quiz_livequizmonitor\local\column_helper;
 use quiz_livequizmonitor\local\manager\extend_time_manager;
 use quiz_livequizmonitor\local\manager\monitor_manager;
 use quiz_livequizmonitor\tests\extension_callbacks;
@@ -64,7 +65,7 @@ final class extend_rows_test extends advanced_testcase {
         parent::setUp();
         $this->resetAfterTest();
         // Installing or upgrading a plugin that declares columns saves the setting; start as if it was never saved.
-        unset_config(\quiz_livequizmonitor\local\column_helper::SETTING_PLUGINCOLUMNS, 'quiz_livequizmonitor');
+        unset_config(column_helper::SETTING_PLUGINCOLUMNS, 'quiz_livequizmonitor');
         extension_callbacks::reset();
         $this->use_hook_files([
             self::FIRST => __DIR__ . '/../fixtures/extension_hooks.php',
@@ -311,16 +312,19 @@ final class extend_rows_test extends advanced_testcase {
     }
 
     /**
-     * Columns are kept in declaration order; a column without a label shows its name, with debugging.
+     * Columns are kept in declaration order; a column without a label shows its name, with debugging,
+     * and keeps its values.
      */
     public function test_column_declaration(): void {
         $this->create_quiz_with_students();
+        $anna = (int) $this->students[0]->id;
         extension_callbacks::$config[self::FIRST] = [
             'columns' => [
                 ['quiz_livequizmonitor', 'fixture', 'Fixture', false],
                 ['quiz_livequizmonitor', 'empty', '  ', false],
                 ['quiz_livequizmonitor', 'second', 'Second', true],
             ],
+            'values' => [['quiz_livequizmonitor', 'empty', $anna, 'x', null, false]],
         ];
         extension_callbacks::$config[self::SECOND] = [
             'columns' => [['local_fixturetwo', 'fixture', 'Other plugin', false]],
@@ -335,6 +339,52 @@ final class extend_rows_test extends advanced_testcase {
             ['id' => 'quiz_livequizmonitor-second', 'label' => 'Second', 'defaulthidden' => true],
             ['id' => 'local_fixturetwo-fixture', 'label' => 'Other plugin', 'defaulthidden' => false],
         ], $state->extensioncolumns);
+
+        $cells = $this->rows_by_userid($state)[$anna]->extensioncells;
+        $this->assertSame(['quiz_livequizmonitor-empty'], array_column($cells, 'column'));
+        $this->assertSame(['x'], array_column($cells, 'display'));
+    }
+
+    /**
+     * A plugin can declare a column for some quizzes only: other quizzes don't show the column or its
+     * values, but the site admin can always choose it.
+     */
+    public function test_column_declared_for_some_quizzes(): void {
+        $this->create_quiz_with_students();
+        $anna = (int) $this->students[0]->id;
+        $roomcolumn = self::FIRST . '-room';
+        $seatcolumn = self::FIRST . '-seat';
+
+        // A second quiz in the same course, so with the same students.
+        $otherquiz = $this->getDataGenerator()->create_module('quiz', ['course' => $this->course->id]);
+        $othercm = get_fast_modinfo($this->course)->get_cm($otherquiz->cmid);
+
+        // Both quizzes have the "Room" column, but only the first one has "Seat".
+        extension_callbacks::$config[self::FIRST] = [
+            'columns' => [[self::FIRST, 'room', 'Room', false], [self::FIRST, 'seat', 'Seat', false]],
+            'columnquizids' => ['seat' => [(int) $this->quiz->id]],
+            'values' => [
+                [self::FIRST, 'room', $anna, 'Main hall', null, false],
+                [self::FIRST, 'seat', $anna, 'A12', null, false],
+            ],
+        ];
+
+        // The first quiz has both columns.
+        $state = $this->get_state();
+        $row = $this->rows_by_userid($state)[$anna];
+        $this->assertSame([$roomcolumn, $seatcolumn], array_column($state->extensioncolumns, 'id'));
+        $this->assertSame([$roomcolumn, $seatcolumn], array_column($row->extensioncells, 'column'));
+        $this->assertStringContainsString('a12', $row->searchtext);
+
+        // The second quiz has only "Room", and Anna can't be found by her seat.
+        $otherstate = monitor_manager::get_state($this->course, $othercm, $otherquiz, 0, 'status', 'asc');
+        $otherrow = $this->rows_by_userid($otherstate)[$anna];
+        $this->assertSame([$roomcolumn], array_column($otherstate->extensioncolumns, 'id'));
+        $this->assertSame([$roomcolumn], array_column($otherrow->extensioncells, 'column'));
+        $this->assertStringNotContainsString('a12', $otherrow->searchtext);
+
+        // The settings page offers both columns.
+        $this->assertSame([$roomcolumn, $seatcolumn], array_keys(column_helper::get_extension_column_choices()));
     }
 
     /**
@@ -355,15 +405,21 @@ final class extend_rows_test extends advanced_testcase {
      */
     public function test_is_column_enabled(): void {
         $this->create_quiz_with_students();
+
+        // No columns are declared.
         $this->assertFalse($this->create_hook()->is_column_enabled(self::FIRST, 'room'));
 
+        // Two columns are declared, and the site admin switched off "Seat".
         $columns = new declare_columns($this->course, $this->cm, $this->quiz);
         $columns->add_column(self::FIRST, 'room', 'Room');
         $columns->add_column(self::FIRST, 'seat', 'Seat');
-        $hook = new extend_rows($this->course, $this->cm, $this->quiz, 0, [], null, $columns, [self::FIRST . '-seat']);
+        $disabledcolumns = [self::FIRST . '-seat'];
+        $hook = new extend_rows($this->course, $this->cm, $this->quiz, 0, [], null, $columns, $disabledcolumns);
 
         $this->assertTrue($hook->is_column_enabled(self::FIRST, 'room'));
         $this->assertFalse($hook->is_column_enabled(self::FIRST, 'seat'));
+
+        // A column that isn't declared, and a declared name with another plugin's component.
         $this->assertFalse($hook->is_column_enabled(self::FIRST, 'other'));
         $this->assertFalse($hook->is_column_enabled(self::SECOND, 'room'));
     }
@@ -383,6 +439,7 @@ final class extend_rows_test extends advanced_testcase {
                 [self::FIRST, 'seat', $anna, '<b>A12</b>', null, true],
             ],
         ];
+        // The site admin ticked only "Room", so "Seat" is switched off.
         set_config('plugincolumns', self::FIRST . '-room', 'quiz_livequizmonitor');
 
         $state = $this->get_state();

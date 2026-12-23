@@ -48,7 +48,7 @@ Site admins choose which columns the monitor shows, in *Site administration > Pl
 
 - **Student details to show**: chosen from the user ID and the fields in Moodle's *Show user identity* setting (*Site administration > Users > Permissions > User policies*), for example ID number, email, department, or a custom profile field. To offer more fields, add them to *Show user identity*. Each detail gets its own column after the student's name, and students can be found by searching for it. As in other Moodle reports, Moodle's usual rules decide who sees them: users need `moodle/site:viewuseridentity`, and some fields need more.
 - **Attempt details to show**: progress, time left and end time.
-- **Details from other plugins to show**: the columns that other plugins add (see *Extending the monitor*). All columns are shown until the setting is first saved; after that, columns of plugins installed later stay off until an admin ticks them. This setting only appears if a plugin adds columns.
+- **Details from other plugins to show**: the columns that other plugins add (see *Extending the monitor*), each with the name of its plugin, e.g. *Battery (local_sebstatus)*. All columns are shown until the setting is first saved; after that, columns of plugins installed later stay off until an admin ticks them. This setting only appears if a plugin adds columns.
 
 By default the monitor shows all the *Show user identity* fields (email, unless the site has changed it), progress, time left and end time. Each user can hide or show any column except Status and Actions.
 

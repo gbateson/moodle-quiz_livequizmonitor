@@ -221,13 +221,22 @@ class column_helper {
     /**
      * The columns of other plugins that the site admin can choose from.
      *
+     * Two plugins may use the same label, so the component is added, e.g. "Status (local_example)".
+     *
      * @return array<string, string> Column id => label, escaped because the settings page doesn't escape it.
      */
     public static function get_extension_column_choices(): array {
         // Without a quiz, plugins declare every column they can offer.
         $hook = new declare_columns();
         \core\di::get(\core\hook\manager::class)->dispatch($hook);
-        return array_map('s', array_column($hook->get_columns(), 'label', 'id'));
+
+        $choices = [];
+        foreach ($hook->get_columns() as $column) {
+            // The id is "<component>-<name>", and neither part can contain a hyphen.
+            [$component] = explode('-', $column['id']);
+            $choices[$column['id']] = s($column['label'] . ' (' . $component . ')');
+        }
+        return $choices;
     }
 
     /**

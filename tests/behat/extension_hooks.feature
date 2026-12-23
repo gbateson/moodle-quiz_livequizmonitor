@@ -101,7 +101,7 @@ Feature: Other plugins extend the Live Quiz Monitor
     And I am on the live monitor report for "Quiz 1"
     And "Fixture value" "quiz_livequizmonitor > column" should exist
     When I navigate to "Plugins > Activity modules > Quiz > Live monitor" in site administration
-    And I set the field "Fixture value" to "0"
+    And I set the field "Fixture value (quiz_livequizmonitor)" to "0"
     And I press "Save changes"
     And I am on the live monitor report for "Quiz 1"
     Then "Fixture value" "quiz_livequizmonitor > column" should not exist
